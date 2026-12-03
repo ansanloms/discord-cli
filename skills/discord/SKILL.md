@@ -30,7 +30,7 @@ CLI は Discord の応答 body を JSON で標準出力へ出す。トークン�
   - Unix では group や other に権限のあるファイルを CLI が拒否する (`chmod 600` が要る)。
   - 設定の不備は `kind: "config"` のエラーになる (「異常系」を参照)。直すのはユーザなので、エラーの `message` をそのまま伝えて止まる。
 - 全操作が `guild_id` のギルドに閉じる。
-  - チャンネル ID を取るコマンドは本処理の前に `GET /channels/{id}` でチャンネルを引き、ギルドが違う (DM を含む) と `kind: "forbidden"` で拒否する。
+  - チャンネル ID を取るコマンドは、本処理の前に `GET /channels/{id}` でチャンネルを引く。ギルドが違う (DM を含む) と `kind: "forbidden"` で拒否する。`message get`・`message list` などの読み取りも同じで、ギルド外のメッセージは読めない。
   - ギルドを対象にするコマンド (`channel list`・`thread active`・`member list`) は、設定のギルドを使う。`--guild` オプションは無い。
 - `channel_id`・`message_id` は呼び出し側のコンテキスト (ユーザが示した URL 等) から得る。Discord の URL `https://discord.com/channels/{guild_id}/{channel_id}/{message_id}` の各セグメントがそれにあたる。
 
@@ -133,6 +133,9 @@ discord message send --channel <CHANNEL_ID> --content 'こんにちは'
 discord message send --channel <CHANNEL_ID> --content-file /abs/path/body.md
 printf '%s\n' '1 行目' '2 行目' | discord message send --channel <CHANNEL_ID> --content-file -
 
+# 部分失敗から回復するときに使うので、標準出力をファイルに保存して送る
+discord message send --channel <CHANNEL_ID> --content-file /abs/path/body.md > /abs/path/sent.json
+
 # 返信
 discord message send --channel <CHANNEL_ID> --content '了解' --reply-to <MESSAGE_ID>
 
@@ -143,7 +146,12 @@ discord message send --channel <CHANNEL_ID> --content '結果' --file /abs/path/
 - 出力は作ったメッセージの配列 (分割しなくても長さ 1 の配列)。送ったメッセージの ID は `jq -r '.[0].id'` で取る。
 - 本文は 2000 文字 (Unicode のコードポイント数) ごとに分けて、順に送る。空白だけの片は送らない。
 - `--reply-to` と `--file` は最初のメッセージにだけ付く。
-- 途中の片で失敗したら、それまでに送ったメッセージの配列を標準出力に出し、エラーを標準エラー出力に出して exit 1。再実行すると送信済みの片が重複するので、続きだけを送り直す。
+- 途中の片で失敗したら、それまでに送ったメッセージの配列を標準出力に出し、エラーを標準エラー出力に出して exit 1。同じコマンドを再実行しない。理由: 送信済みの片が重複する。続きは次の手順で送る。
+  1. 標準エラー出力の `kind`・`status` で続けるかを決める。`http` の 4xx (401・403・400 等) は続きを送らず、送信済みの件数とエラーをユーザに報告して止まる。`transport` と 5xx は、`message list` で送信済みのメッセージがチャンネルにあるかを確かめてから 2 へ進む。
+  2. 保存した標準出力の配列の件数 `n` を `jq length /abs/path/sent.json` で取る。`n` が 0 なら何も送れていないので、原因を直して同じコマンドを送り直してよい。
+  3. 本文の先頭から `2000 × n` 文字 (コードポイント) を除いた残りを、一時ファイルに書き出す: `python3 -c 'import sys; t = open(sys.argv[1], encoding="utf-8").read(); sys.stdout.write(t[2000 * int(sys.argv[2]):])' /abs/path/body.md "$n" > /abs/path/rest.md`
+  4. 書き出した先頭が、送信済みの最後のメッセージ (`.[-1].content`) の続きになっているかを確かめる。空白だけの片は送らずに飛ばすので、本文によっては位置がずれる。続きになっていなければ、送らずにユーザに確認する。
+  5. `--content-file /abs/path/rest.md` で送る。`--reply-to` と `--file` は最初の片に付いているので、付けない。
 - 本文が空、または空白だけなら `kind: "usage"` で拒否する。
 - 添付のファイル名は ASCII の英数字と `.`・`-`・`_` 以外の文字を `_` に置き換えて送る (例: `my report (1).txt` は `my_report__1_.txt`)。
 - メンションはユーザ (`<@USER_ID>`) と返信先にだけ通知が飛ぶ。`@everyone`・`@here`・ロールへのメンションは本文に残るが通知しない。
@@ -228,6 +236,26 @@ discord message list --channel <CHANNEL_ID> --limit 100 \
 ```
 
 - 1 回で取れるのは直近 100 件まで。見つからなくても、それより古いメッセージにある可能性がある。`--before` で遡る。
+
+100 件を超えて期間で遡るときは、ページごとにファイルへ保存し、最後にまとめて絞る。次の例は、直近 7 日間で「リリース」を含むメッセージを探す。
+
+```sh
+dir=/abs/path/pages; mkdir -p "$dir"
+cut=$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%S)
+before=; i=0
+while :; do
+  i=$((i + 1))
+  discord message list --channel <CHANNEL_ID> --limit 100 ${before:+--before "$before"} > "$dir/$i.json" || break
+  jq -e 'length == 0' "$dir/$i.json" > /dev/null && break
+  jq -e --arg cut "$cut" '.[-1].timestamp[:19] < $cut' "$dir/$i.json" > /dev/null && break
+  before=$(jq -r '.[-1].id' "$dir/$i.json")
+done
+jq -s --arg cut "$cut" --arg q 'リリース' '[.[][] | select(.timestamp[:19] >= $cut) | select(.content | contains($q)) | {id, timestamp, content, attachments: [.attachments[] | {filename, url}]}]' "$dir"/*.json
+```
+
+- 終了条件は 3 つ。取得の失敗 (エラーをユーザに伝える)、空の配列 (それより古いメッセージが無い)、ページの最も古いメッセージが基準の日時より前。
+- `timestamp` は `2026-12-03T14:14:11.161000+00:00` の形の UTC で返る。先頭 19 文字 (`[:19]`) を切り出せば、`date -u` で作った基準の日時と文字列のまま比べられる。
+- 呼び出しは直列にする。429 は CLI が待つので、`sleep` や再試行を足さない。
 - `contains` は部分一致。語単位で絞るなら `select(.content | test("\\bbot\\b"; "i"))` のように正規表現の語境界を使う (jq の文字列内なので `\\b` とエスケープする)。
 - 大量に遡るとレート制限に当たる。必要な範囲に絞る。
 
@@ -256,7 +284,8 @@ discord message edit --channel <CHANNEL_ID> --message <MESSAGE_ID> --content-fil
 discord message delete --channel <CHANNEL_ID> --message <MESSAGE_ID>
 ```
 
-- 対象は bot 自身の投稿だけ。CLI は対象を取得して `author.id` を bot 自身の ID と比べ、違えば何もせず `kind: "forbidden"` で exit 1。呼び出し側で事前に判定しなくてよい。
+- 本文の一部を直すときは、先に `message get` で現在の `content` を取り、それを書き換えた全文を渡す。`--content` と `--content-file` は本文全体を置き換える。
+- 対象は bot 自身の投稿だけ。CLI は対象を取得して `author.id` を bot 自身の ID と比べ、違えば何もせず `kind: "forbidden"` で exit 1。呼び出し側での事前の判定は要らない (してもよい)。
 - Manage Messages 権限を持っていても、他者の投稿の編集・削除へ回り込まない。止まったら、対象が bot 自身の投稿ではない旨をユーザに伝える。
 - 編集の本文は 1〜2000 文字。分割はしない。
 - 編集は更新後のメッセージを出力する。削除は何も出力しない (exit 0)。
@@ -286,6 +315,7 @@ discord message pins  --channel <CHANNEL_ID> --limit 50 | jq -r '.items[] | {pin
 ```
 
 - `pin`・`unpin` は何も出力しない (exit 0)。
+- 分割して送ったメッセージをピン止めするときは、指示が無ければ 1 片目 (`.[0].id`) だけにする。どの片をピン止めしたかをユーザに伝える。
 - `pins` は `{"items": [{"pinned_at": …, "message": {…}}], "has_more": …}` の形で返る。`has_more` が `true` なら、最後の `pinned_at` を `--before` に渡して続きを取る。
 
 ## スレッド
@@ -303,20 +333,44 @@ discord thread rename --thread <THREAD_ID> --name '新しい名前'
 
 - 作成の応答はスレッド (チャンネル) のオブジェクトで、`id` がスレッド ID。スレッドへの投稿は `message send --channel <THREAD_ID>` で行う。
 - スレッド名など必須の値がユーザの依頼から決まらないときは、推測で作らずユーザに確認する。最終的な名前だけが分かっているなら、その名前で作れば後の改名は要らない。
+- アーカイブ済みのスレッドに投稿すると、アーカイブが自動で解除される。モデレータがロックしたスレッドは解除されず、`MANAGE_THREADS` 権限が無い bot は投稿できない。出典: <https://docs.discord.com/developers/topics/threads> の「Sending a message will automatically unarchive the thread, unless the thread has been locked by a moderator.」。投稿で解除したときは、その旨をユーザへの報告に書く。ロック中の投稿が失敗したときのエラーコードは、ドキュメントに無い。
 - `thread rename` は対象がスレッド (`type` が 10・11・12) でなければ `kind: "usage"` で拒否する。
 
 ### 既存スレッドの ID を名前から引く
 
-```sh
-# アクティブなスレッド (ギルド全体)
-discord thread active | jq -r --arg n 'スレッド名' '.threads[] | select(.name == $n) | {id, name, parent_id}'
+次の順に探し、見つかった時点で止める。
 
-# アーカイブ済み (チャンネルごと。private は --private)
-discord thread archived --channel <CHANNEL_ID> --limit 100 | jq -r '.threads[] | {id, name, archive_timestamp: .thread_metadata.archive_timestamp}'
-```
+1. アクティブなスレッド (ギルド全体) から探す。
 
-- `thread active` は `{"threads": [...], "members": [...], "has_more": …}` を返す。`parent_id` で親チャンネルを絞る。
-- `thread archived` は `{"threads": [...], "members": [...], "has_more": …}` を返す。`has_more` が `true` なら、最後の `archive_timestamp` を `--before` に渡して続きを取る。
+   ```sh
+   discord thread active | jq -r --arg n 'スレッド名' '.threads[] | select(.name == $n) | {id, name, parent_id}'
+   ```
+
+2. 親チャンネルの ID が分からなければ、`channel list` を名前で絞って引く。スレッドを持てるのは `type` が `0` (テキスト)・`5` (アナウンス)・`15` (フォーラム) のチャンネル。
+
+   ```sh
+   discord channel list | jq -r --arg n 'dev' '.[] | select(.name == $n) | {id, name, type, parent_id}'
+   ```
+
+3. 親チャンネルのアーカイブ済み (public) から探す。
+
+   ```sh
+   discord thread archived --channel <CHANNEL_ID> --limit 100 > /abs/path/archived.json
+   jq -r --arg n 'スレッド名' '.threads[] | select(.name == $n) | {id, name, parent_id, archive_timestamp: .thread_metadata.archive_timestamp}' /abs/path/archived.json
+   jq -r 'if .has_more then (.threads | last | .thread_metadata.archive_timestamp) else empty end' /abs/path/archived.json
+   ```
+
+   応答の `threads` はアーカイブの新しい順に並ぶ。見つからず、3 行目が日時を出したら (`has_more` が `true`)、その日時を `--before` に渡して続きを取る。3 行目が何も出さなくなったら終わり。
+
+4. それでも無ければ、`--private` を付けて 3 を繰り返す。403 が返ったら、private スレッドを見る権限が無い旨を伝えて止まる。
+
+見つかった件数で分ける。
+
+- 1 件: その `id` を使う。
+- 0 件: スレッドを作らず、見つからなかった旨をユーザに伝え、新しく作るか・別の名前かを確認する。
+- 複数件: `id`・`parent_id`・`archive_timestamp` を示し、どれかをユーザに選んでもらう。
+
+`thread active` と `thread archived` は、どちらも `{"threads": [...], "members": [...], "has_more": …}` を返す。
 
 ## メンバー一覧
 
@@ -338,14 +392,15 @@ CLI が自動で待つ。`429` を受けたら指定の時間だけ待って再�
 
 ## 異常系
 
-| 状況                                  | 出力 (`kind` / `status` / `code`)                     | 対応                                                        |
-| ------------------------------------- | ----------------------------------------------------- | ----------------------------------------------------------- |
-| トークンが無効                        | `http` / 401                                          | ユーザに伝えて止まる (設定ファイルは読まない)               |
-| 権限が無い (チャンネルの閲覧・送信等) | `http` / 403 / 50001・50013 等                        | bot の権限の不足をユーザに伝える                            |
-| メッセージ・チャンネルが無い          | `http` / 404 / 10008 (メッセージ)・10003 (チャンネル) | ID を確かめる。削除済みの可能性を伝える                     |
-| 設定したギルドの外のチャンネル        | `forbidden`                                           | 設定のギルドの外は扱えない旨を伝える                        |
-| 引数の誤り                            | `usage` (exit 2)                                      | `--help` で確かめて直す                                     |
-| Discord 側の障害 (5xx)                | `http` / 5xx                                          | GET は CLI が再試行済み。書き込みは状態を確かめてから再実行 |
+| 状況                                  | 出力 (`kind` / `status` / `code`)                           | 対応                                                        |
+| ------------------------------------- | ----------------------------------------------------------- | ----------------------------------------------------------- |
+| トークンが無効                        | `http` / 401                                                | ユーザに伝えて止まる (設定ファイルは読まない)               |
+| 権限が無い (チャンネルの閲覧・送信等) | `http` / 403 / 50001・50013 等                              | bot の権限の不足をユーザに伝える                            |
+| メッセージ・チャンネルが無い          | `http` / 404 / 10008 (メッセージ)・10003 (チャンネル)       | ID を確かめる。削除済みの可能性を伝える                     |
+| 設定したギルドの外のチャンネル        | `forbidden` (`message` が `is not in the configured guild`) | 設定のギルドの外は扱えない旨を伝える。読み取りも拒否される  |
+| bot 以外の投稿の編集・削除            | `forbidden` (`message` が `was not posted by this bot`)     | 投稿者に頼むか、返信で訂正するかをユーザに確認する          |
+| 引数の誤り                            | `usage` (exit 2)                                            | `--help` で確かめて直す                                     |
+| Discord 側の障害 (5xx)                | `http` / 5xx                                                | GET は CLI が再試行済み。書き込みは状態を確かめてから再実行 |
 
 Discord が 400 で返した `errors` (フィールドごとの検証エラー) は、`message` の末尾に付けて出す。
 
@@ -353,6 +408,12 @@ Discord が 400 で返した `errors` (フィールドごとの検証エラー) 
 
 ```json
 {"error":{"code":10008,"kind":"http","message":"Unknown Message","status":404}}
+```
+
+ギルド外のチャンネルを指定したときの標準エラー出力 (exit 1)。文言は CLI のソース (`src/commands/mod.rs` の `ensure_in_guild`) から写した。bot が入っているギルドが 1 つだけなので、実機では取っていない。
+
+```json
+{"error":{"kind":"forbidden","message":"channel <CHANNEL_ID> is not in the configured guild <GUILD_ID>; refusing to access it"}}
 ```
 
 実レスポンス例 (取得日: 2026-12-03)。未定義のオプションを渡したときの標準エラー出力 (exit 2)。取得コマンド: `discord message list --channel <CHANNEL_ID> --foo 1`
