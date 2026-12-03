@@ -322,9 +322,10 @@ pub enum ThreadCommand {
         /// Only threads archived before this ISO 8601 timestamp.
         #[arg(long, value_parser = parse_iso8601)]
         before: Option<String>,
-        // 取得する件数 (1-100)。
-        /// Number of threads (1-100).
-        #[arg(long, value_parser = clap::value_parser!(u64).range(1..=100))]
+        // 取得する件数 (2-100)。
+        // 下限が 2 なのは、Discord が limit=1 に 400 を返すため (2026-12-03 に実測)。
+        /// Number of threads (2-100).
+        #[arg(long, value_parser = clap::value_parser!(u64).range(2..=100))]
         limit: Option<u64>,
     },
 }
@@ -609,6 +610,22 @@ mod tests {
             "1",
             "--limit",
             "51"
+        ]));
+        assert!(!parses(&[
+            "thread",
+            "archived",
+            "--channel",
+            "1",
+            "--limit",
+            "1"
+        ]));
+        assert!(parses(&[
+            "thread",
+            "archived",
+            "--channel",
+            "1",
+            "--limit",
+            "2"
         ]));
         assert!(!parses(&["member", "list", "--limit", "1001"]));
         assert!(parses(&["member", "list", "--limit", "1000"]));

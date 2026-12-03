@@ -53,25 +53,25 @@ CLI は Discord の応答 body を JSON で標準出力へ出す。トークン�
 
 ## コマンド一覧
 
-| コマンド          | 主なオプション                                                                                              | API                                                                  |
-| ----------------- | ----------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| `user me`         | なし                                                                                                        | GET /users/@me                                                       |
-| `channel list`    | なし                                                                                                        | GET /guilds/{g}/channels                                             |
-| `channel get`     | `--channel`                                                                                                 | GET /channels/{c}                                                    |
-| `message send`    | `--channel`、`--content` または `--content-file`、`--reply-to`、`--file` (複数可)                           | POST /channels/{c}/messages                                          |
-| `message list`    | `--channel`、`--limit` (1-100)、`--before` / `--after` / `--around` (メッセージ ID)                         | GET /channels/{c}/messages                                           |
-| `message get`     | `--channel`、`--message`                                                                                    | GET /channels/{c}/messages/{m}                                       |
-| `message edit`    | `--channel`、`--message`、`--content` または `--content-file`                                               | PATCH /channels/{c}/messages/{m}                                     |
-| `message delete`  | `--channel`、`--message`                                                                                    | DELETE /channels/{c}/messages/{m}                                    |
-| `message react`   | `--channel`、`--message`、`--emoji`                                                                         | PUT /channels/{c}/messages/{m}/reactions/{emoji}/@me                 |
-| `message pin`     | `--channel`、`--message`                                                                                    | PUT /channels/{c}/messages/pins/{m}                                  |
-| `message unpin`   | `--channel`、`--message`                                                                                    | DELETE /channels/{c}/messages/pins/{m}                               |
-| `message pins`    | `--channel`、`--limit` (1-50)、`--before` (ISO 8601)                                                        | GET /channels/{c}/messages/pins                                      |
-| `thread create`   | `--channel`、`--name`、`--message` または `--type public\|private`、`--auto-archive` (60/1440/4320/10080)   | POST /channels/{c}/threads または /channels/{c}/messages/{m}/threads |
-| `thread rename`   | `--thread`、`--name`                                                                                        | PATCH /channels/{thread}                                             |
-| `thread active`   | なし                                                                                                        | GET /guilds/{g}/threads/active                                       |
-| `thread archived` | `--channel`、`--private`、`--before` (ISO 8601)、`--limit` (2-100。CLI は 1 も通すが Discord が 400 を返す) | GET /channels/{c}/threads/archived/(public または private)           |
-| `member list`     | `--limit` (1-1000)、`--after` (ユーザ ID)                                                                   | GET /guilds/{g}/members                                              |
+| コマンド          | 主なオプション                                                                                            | API                                                                  |
+| ----------------- | --------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `user me`         | なし                                                                                                      | GET /users/@me                                                       |
+| `channel list`    | なし                                                                                                      | GET /guilds/{g}/channels                                             |
+| `channel get`     | `--channel`                                                                                               | GET /channels/{c}                                                    |
+| `message send`    | `--channel`、`--content` または `--content-file`、`--reply-to`、`--file` (複数可)                         | POST /channels/{c}/messages                                          |
+| `message list`    | `--channel`、`--limit` (1-100)、`--before` / `--after` / `--around` (メッセージ ID)                       | GET /channels/{c}/messages                                           |
+| `message get`     | `--channel`、`--message`                                                                                  | GET /channels/{c}/messages/{m}                                       |
+| `message edit`    | `--channel`、`--message`、`--content` または `--content-file`                                             | PATCH /channels/{c}/messages/{m}                                     |
+| `message delete`  | `--channel`、`--message`                                                                                  | DELETE /channels/{c}/messages/{m}                                    |
+| `message react`   | `--channel`、`--message`、`--emoji`                                                                       | PUT /channels/{c}/messages/{m}/reactions/{emoji}/@me                 |
+| `message pin`     | `--channel`、`--message`                                                                                  | PUT /channels/{c}/messages/pins/{m}                                  |
+| `message unpin`   | `--channel`、`--message`                                                                                  | DELETE /channels/{c}/messages/pins/{m}                               |
+| `message pins`    | `--channel`、`--limit` (1-50)、`--before` (ISO 8601)                                                      | GET /channels/{c}/messages/pins                                      |
+| `thread create`   | `--channel`、`--name`、`--message` または `--type public\|private`、`--auto-archive` (60/1440/4320/10080) | POST /channels/{c}/threads または /channels/{c}/messages/{m}/threads |
+| `thread rename`   | `--thread`、`--name`                                                                                      | PATCH /channels/{thread}                                             |
+| `thread active`   | なし                                                                                                      | GET /guilds/{g}/threads/active                                       |
+| `thread archived` | `--channel`、`--private`、`--before` (ISO 8601)、`--limit` (2-100)                                        | GET /channels/{c}/threads/archived/(public または private)           |
+| `member list`     | `--limit` (1-1000)、`--after` (ユーザ ID)                                                                 | GET /guilds/{g}/members                                              |
 
 - ID はすべて `--オプション 値` で渡す。位置引数は無い。
 - 数値・列挙・日時のオプションは CLI が検証してから送る。範囲外や形式違い (`--before` は `2026-12-03T00:00:00Z` のような ISO 8601) は、API を呼ばずに `kind: "usage"` で exit 2。
