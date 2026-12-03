@@ -16,10 +16,12 @@
         "aarch64-darwin"
       ];
       forAllSystems = f: lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
-    in
-    {
-      packages = forAllSystems (pkgs: {
-        default = pkgs.rustPlatform.buildRustPackage {
+
+      # 渡す package set で、ビルドに使う stdenv とリンク先が決まる。
+      # pkgs なら glibc に動的リンクし、pkgs.pkgsStatic なら musl に静的リンクする。
+      mkDiscordCli =
+        pkgs:
+        pkgs.rustPlatform.buildRustPackage {
           pname = "discord-cli";
           version = (lib.importTOML ./Cargo.toml).package.version;
 
@@ -44,10 +46,20 @@
             mainProgram = "discord";
           };
         };
-      });
+    in
+    {
+      packages = forAllSystems (
+        pkgs:
+        {
+          default = mkDiscordCli pkgs;
+        }
+        # /nix/store の無いコンテナへ渡す用。musl の静的リンクは Linux でだけ組める。
+        // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+          static = mkDiscordCli pkgs.pkgsStatic;
+        }
+      );
 
-      checks = forAllSystems (pkgs: {
-        default = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
-      });
+      # packages をすべてビルドする。Linux では static も CI の nix flake check で検査される。
+      checks = self.packages;
     };
 }
