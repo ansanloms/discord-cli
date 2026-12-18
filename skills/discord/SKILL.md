@@ -149,7 +149,7 @@ discord message send --channel <CHANNEL_ID> --content '結果' --file /abs/path/
 - 途中の片で失敗したら、それまでに送ったメッセージの配列を標準出力に出し、エラーを標準エラー出力に出して exit 1。同じコマンドを再実行しない。理由: 送信済みの片が重複する。続きは次の手順で送る。
   1. 標準エラー出力の `kind`・`status` で続けるかを決める。`http` の 4xx (401・403・400 等) は続きを送らず、送信済みの件数とエラーをユーザに報告して止まる。`transport` と 5xx は、`message list` で送信済みのメッセージがチャンネルにあるかを確かめてから 2 へ進む。
   2. 保存した標準出力の配列の件数 `n` を `jq length /abs/path/sent.json` で取る。`n` が 0 なら何も送れていないので、原因を直して同じコマンドを送り直してよい。
-  3. 本文の先頭から `2000 × n` 文字 (コードポイント) を除いた残りを、一時ファイルに書き出す: `python3 -c 'import sys; t = open(sys.argv[1], encoding="utf-8").read(); sys.stdout.write(t[2000 * int(sys.argv[2]):])' /abs/path/body.md "$n" > /abs/path/rest.md`
+  3. 本文の先頭から `2000 × n` 文字 (コードポイント) を除いた残りを、一時ファイルに書き出す: `jq -Rrsj --argjson n "$n" '.[2000 * $n:]' /abs/path/body.md > /abs/path/rest.md`
   4. 書き出した先頭が、送信済みの最後のメッセージ (`.[-1].content`) の続きになっているかを確かめる。空白だけの片は送らずに飛ばすので、本文によっては位置がずれる。続きになっていなければ、送らずにユーザに確認する。
   5. `--content-file /abs/path/rest.md` で送る。`--reply-to` と `--file` は最初の片に付いているので、付けない。
 - 本文が空、または空白だけなら `kind: "usage"` で拒否する。
